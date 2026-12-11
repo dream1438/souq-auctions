@@ -2,11 +2,18 @@ import "server-only";
 import { Pool, type PoolClient, type QueryResultRow } from "pg";
 import { env } from "./env";
 
+/** TLS is only needed when the database is on another machine; on the server it sits on a private Docker network. */
+function sslOptions() {
+  if (env.databaseCaCert) return { ca: env.databaseCaCert };
+  if (env.databaseSsl === "require") return { rejectUnauthorized: false };
+  if (env.databaseSsl === "verify") return { rejectUnauthorized: true };
+  return undefined;
+}
+
 /**
- * Data access goes straight to Postgres, but every query runs inside a
- * transaction that first switches to the same database role Supabase would
- * use for that visitor. Row level security therefore applies exactly as it
- * does through the Supabase API:
+ * Data access goes straight to Postgres. The site logs in as souq_app, which
+ * owns nothing; every query runs inside a transaction that first switches to
+ * the database role for that visitor, so row level security always applies:
  *
  *   asUser(id, ...)   role "authenticated", auth.uid() = id
  *   asAnon(...)       role "anon", auth.uid() is null
@@ -26,14 +33,12 @@ const globalForPg = globalThis as unknown as { souqPool?: Pool };
 function pool(): Pool {
   if (!globalForPg.souqPool) {
     if (!env.databaseUrl) throw new Error("DATABASE_URL is not set");
-    const local = /@(localhost|127\.0\.0\.1)[:/]|host=%2F|host=\//.test(env.databaseUrl);
     globalForPg.souqPool = new Pool({
       connectionString: env.databaseUrl,
-      max: Number(process.env.DATABASE_POOL_MAX ?? 5),
+      max: Number(process.env.DATABASE_POOL_MAX ?? 20),
       idleTimeoutMillis: 20_000,
       connectionTimeoutMillis: 10_000,
-      // Hosted Postgres is always encrypted. Give DATABASE_CA_CERT to also verify the server certificate.
-      ssl: local ? undefined : env.databaseCaCert ? { ca: env.databaseCaCert } : { rejectUnauthorized: false },
+      ssl: sslOptions(),
     });
   }
   return globalForPg.souqPool;

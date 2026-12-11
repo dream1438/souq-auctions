@@ -126,8 +126,7 @@
     "haveAccount": "Already have an account?",
     "noAccount": "New to Souq Mania?",
     "confirmEmail": "We sent you an email. Open the link in it, then sign in.",
-    "profileTitle": "Finish your profile",
-    "devNotice": "Development sign-in. Accounts here are for testing only."
+    "profileTitle": "Finish your profile"
   },
   "account": {
     "title": "My account",

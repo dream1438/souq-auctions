@@ -1,0 +1,145 @@
+# Souq Mania on one server. Started and updated by deploy/install.sh and
+# deploy/souq (see docs/go-live-vps.md). Secrets come from deploy/.env, which
+# install.sh creates and which is never committed.
+#
+#   db       Postgres 17. Not reachable from the internet, only from the app.
+#   migrate  brings the database up to date, then exits. Runs on every start.
+#   app      the website (Next.js), on 127.0.0.1:${APP_PORT} for the web server in front
+#   cron     calls the housekeeping job every minute (closing auctions, Bid Guarantee timers)
+#   backup   nightly database dump + copy of all uploaded photos, kept 14 days
+#   caddy    HTTPS web server, only when nothing else on the server uses ports 80/443
+name: souqmania
+
+x-app-image: &app-image souqmania-app:latest
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: souq
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run deploy/install.sh first}
+    command: >-
+      postgres
+      -c shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      -c effective_cache_size=${PG_EFFECTIVE_CACHE:-4GB}
+      -c work_mem=16MB
+      -c maintenance_work_mem=256MB
+      -c max_connections=100
+      -c log_min_duration_statement=1000
+      -c timezone=UTC
+    shm_size: 512mb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d souq"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [internal]
+
+  migrate:
+    image: *app-image
+    pull_policy: never
+    init: true
+    command: ["node", "scripts/migrate.mjs"]
+    environment:
+      ADMIN_DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/souq
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?run deploy/install.sh first}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    networks: [internal]
+
+  app:
+    image: *app-image
+    build:
+      context: ..
+    init: true
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://souq_app:${APP_DB_PASSWORD}@db:5432/souq
+      ID_HMAC_KEY: ${ID_HMAC_KEY:?run deploy/install.sh first}
+      CRON_SECRET: ${CRON_SECRET:?run deploy/install.sh first}
+      SITE_URL: ${SITE_URL:?run deploy/install.sh first}
+      WHATSAPP_SUPPORT_NUMBER: ${WHATSAPP_SUPPORT_NUMBER:-}
+      STORAGE_DIR: /data/storage
+    volumes:
+      - ./data/storage:/data/storage
+    ports:
+      - "127.0.0.1:${APP_PORT:-3100}:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 4
+    networks: [internal, web]
+
+  cron:
+    image: *app-image
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    command: ["node", "scripts/tick.mjs"]
+    environment:
+      CRON_SECRET: ${CRON_SECRET}
+      TICK_URL: http://app:3000/api/cron/tick
+    depends_on:
+      app:
+        condition: service_healthy
+    networks: [internal]
+
+  backup:
+    build: ./backup
+    image: souqmania-backup:latest
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: postgres
+      PGDATABASE: souq
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      TZ: ${BACKUP_TZ:-Africa/Cairo}
+      BACKUP_HOUR: ${BACKUP_HOUR:-03}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+      OFFSITE_REMOTE: ${OFFSITE_REMOTE:-}
+    volumes:
+      - ./data/storage:/data/storage:ro
+      - ./data/backups:/backups
+      - ./data/rclone:/config/rclone
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [internal]
+
+  caddy:
+    profiles: [caddy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks: [web]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+
+networks:
+  internal:
+  web:

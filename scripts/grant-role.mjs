@@ -1,7 +1,10 @@
 // Gives a staff role to an existing account. The first admin has to be created this way,
 // because only an admin can add staff from inside the site.
 //
-//   DATABASE_URL=... node scripts/grant-role.mjs person@example.com admin
+//   On the server:  ./deploy/souq make-admin person@example.com
+//   Locally:        DATABASE_URL=postgres://postgres@127.0.0.1:5432/souq_dev node scripts/grant-role.mjs person@example.com admin
+//
+// DATABASE_URL here must be the database owner (postgres), not the site's souq_app login.
 //
 // Roles: admin, moderator, kyc_reviewer, finance, support
 import pg from "pg";
@@ -13,8 +16,7 @@ if (!email || !roles.includes(role) || !process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-const local = /@(localhost|127\.0\.0\.1)[:/]|host=%2F|host=\//.test(process.env.DATABASE_URL);
-const client = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl: local ? undefined : { rejectUnauthorized: false } });
+const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
 await client.connect();
 try {
   const result = await client.query(

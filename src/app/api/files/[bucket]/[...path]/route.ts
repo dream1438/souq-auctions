@@ -1,13 +1,12 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { asUser } from "@/lib/db";
-import { storageProviderName } from "@/lib/env";
-import { contentTypeFor, isSafePath, readLocal, signedUrl } from "@/lib/storage";
+import { contentTypeFor, isSafePath, readStored } from "@/lib/storage";
 
 /**
  * Serves stored files.
- *   listing-images       public (only used with local storage; Supabase serves these itself)
- *   identity-documents   the owner and the ID review team only
+ *   listing-images       public, cached by browsers for a year (names never change)
+ *   identity-documents   the owner and the ID review team only, never cached
  */
 export async function GET(_request: Request, context: { params: Promise<{ bucket: string; path: string[] }> }) {
   const { bucket, path } = await context.params;
@@ -15,11 +14,14 @@ export async function GET(_request: Request, context: { params: Promise<{ bucket
   if (!isSafePath(filePath)) return new NextResponse("Not found", { status: 404 });
 
   if (bucket === "listing-images") {
-    if (storageProviderName() !== "local") return new NextResponse("Not found", { status: 404 });
-    const bytes = await readLocal("listing-images", filePath);
+    const bytes = await readStored("listing-images", filePath);
     if (!bytes) return new NextResponse("Not found", { status: 404 });
     return new NextResponse(new Uint8Array(bytes), {
-      headers: { "Content-Type": contentTypeFor(filePath), "Cache-Control": "public, max-age=31536000, immutable" },
+      headers: {
+        "Content-Type": contentTypeFor(filePath),
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+      },
     });
   }
 
@@ -33,14 +35,14 @@ export async function GET(_request: Request, context: { params: Promise<{ bucket
       ]),
     );
     if (!allowed) return new NextResponse("Not found", { status: 404 });
-    if (storageProviderName() === "supabase") {
-      const url = await signedUrl("identity-documents", filePath, 60);
-      return url ? NextResponse.redirect(url) : new NextResponse("Not found", { status: 404 });
-    }
-    const bytes = await readLocal("identity-documents", filePath);
+    const bytes = await readStored("identity-documents", filePath);
     if (!bytes) return new NextResponse("Not found", { status: 404 });
     return new NextResponse(new Uint8Array(bytes), {
-      headers: { "Content-Type": contentTypeFor(filePath), "Cache-Control": "private, no-store" },
+      headers: {
+        "Content-Type": contentTypeFor(filePath),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
     });
   }
 

@@ -157,23 +157,55 @@ export function ImageInput({
   );
 }
 
-/** Re-reads the page from the server every few seconds, so bids and the timer stay current without websockets. */
-export function AutoRefresh({ endsAt, idleSeconds = 20 }: { endsAt?: string | null; idleSeconds?: number }) {
+/**
+ * Keeps an auction page current. With `liveUrl`, the server pushes a "change"
+ * event the moment someone bids (Server-Sent Events) and the page re-reads
+ * itself at once. If that stream is not available, it falls back to
+ * re-reading every few seconds, faster near the end of the auction.
+ */
+export function AutoRefresh({ endsAt, idleSeconds = 20, liveUrl }: { endsAt?: string | null; idleSeconds?: number; liveUrl?: string }) {
   const router = useRouter();
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
+    let connected = false;
+    let missed = false;
+    const refresh = () => {
+      if (document.visibilityState === "visible") router.refresh();
+      else missed = true;
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && missed) {
+        missed = false;
+        router.refresh();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    const source = liveUrl && typeof EventSource !== "undefined" ? new EventSource(liveUrl) : null;
+    source?.addEventListener("open", () => (connected = true));
+    source?.addEventListener("error", () => (connected = false));
+    source?.addEventListener("change", refresh);
+
     const schedule = () => {
       const left = endsAt ? (new Date(endsAt).getTime() - Date.now()) / 1000 : Infinity;
-      // Faster near the end of an auction, when bids come in quickly.
-      const wait = left < -30 ? null : left < 180 ? 4 : idleSeconds;
+      let wait: number | null;
+      if (left < -30) wait = null;
+      // Live: only a safety refresh each minute, and one just after the end to show the result.
+      else if (connected) wait = left > 0 ? Math.min(60, left + 1) : 5;
+      // Fallback: faster near the end of an auction, when bids come in quickly.
+      else wait = left < 180 ? 4 : idleSeconds;
       if (wait === null) return;
       timer = setTimeout(() => {
-        if (document.visibilityState === "visible") router.refresh();
+        refresh();
         schedule();
       }, wait * 1000);
     };
     schedule();
-    return () => clearTimeout(timer);
-  }, [endsAt, idleSeconds, router]);
+    return () => {
+      clearTimeout(timer);
+      source?.close();
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [endsAt, idleSeconds, liveUrl, router]);
   return null;
 }

@@ -4,7 +4,6 @@ import { signUpAction } from "@/app/actions/auth";
 import { ActionForm } from "@/components/forms";
 import { ProfileFields } from "@/components/ProfileFields";
 import { getViewer } from "@/lib/auth";
-import { authProviderName } from "@/lib/env";
 import { getDictionary, getLocale } from "../dictionaries";
 
 export default async function SignUpPage() {
@@ -14,7 +13,6 @@ export default async function SignUpPage() {
   return (
     <div className="mx-auto max-w-md px-4 py-10">
       <h1 className="display text-3xl">{dict.auth.signUpTitle}</h1>
-      {authProviderName() === "dev" && <p className="notice notice-warn mt-4">{dict.auth.devNotice}</p>}
       <div className="card mt-6 p-5">
         <ActionForm action={signUpAction} submitLabel={dict.auth.createAccount} pendingLabel={dict.common.working} hidden={{ locale }}>
           <div className="field">

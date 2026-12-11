@@ -1,48 +1,36 @@
 import "server-only";
+import path from "node:path";
+
+const siteUrl = (process.env.SITE_URL ?? process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
 
 /** Server-side configuration, read once from environment variables. */
 export const env = {
+  /** The site's own database login (souq_app), never the database owner. */
   databaseUrl: process.env.DATABASE_URL ?? "",
+  /** Only for a database on another machine: "require" turns on TLS, or give the server's CA certificate (PEM). */
+  databaseSsl: process.env.DATABASE_SSL ?? "",
   databaseCaCert: process.env.DATABASE_CA_CERT ?? "",
-  supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL ?? "",
-  supabaseAnonKey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
-  supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
-  authSecret: process.env.AUTH_SECRET ?? "",
   idHmacKey: process.env.ID_HMAC_KEY ?? "",
   cronSecret: process.env.CRON_SECRET ?? "",
   whatsappSupportNumber: process.env.WHATSAPP_SUPPORT_NUMBER ?? "",
   /** Public address of the site, used in links the team sends on WhatsApp. No trailing slash. */
-  siteUrl: (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, ""),
+  siteUrl,
+  /** Where uploaded photos and ID documents are kept. On the server this is a mounted folder that is backed up. */
+  storageDir: process.env.STORAGE_DIR || path.join(process.cwd(), ".data", "storage"),
 };
 
-const hasSupabase = () => Boolean(env.supabaseUrl && env.supabaseAnonKey);
-
 /**
- * "supabase" is the real sign-in. "dev" is a local stand-in for development
- * only: it keeps passwords in the local database stub and is refused in
- * production unless ALLOW_DEV_AUTH=1 is set on purpose.
+ * Sign-in cookies are marked Secure (sent over HTTPS only) whenever the site
+ * has an https address, and always in production unless the address is
+ * plain http (only for testing a production build on your own computer).
  */
-export function authProviderName(): "supabase" | "dev" {
-  const wanted = process.env.AUTH_PROVIDER ?? (hasSupabase() ? "supabase" : "dev");
-  if (wanted === "supabase") {
-    if (!hasSupabase()) throw new Error("AUTH_PROVIDER=supabase needs NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY");
-    return "supabase";
-  }
-  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEV_AUTH !== "1") {
-    throw new Error("The development sign-in cannot run in production. Set the Supabase keys.");
-  }
-  return "dev";
-}
+export const secureCookies = () =>
+  siteUrl ? siteUrl.startsWith("https://") : process.env.NODE_ENV === "production";
 
-export function storageProviderName(): "supabase" | "local" {
-  const wanted = process.env.STORAGE_PROVIDER ?? (env.supabaseUrl && env.supabaseServiceKey ? "supabase" : "local");
-  return wanted === "supabase" ? "supabase" : "local";
-}
-
-export function requireSecret(name: "authSecret" | "idHmacKey"): string {
+export function requireSecret(name: "idHmacKey" | "cronSecret"): string {
   const value = env[name];
   if (value.length < 32) {
-    const variable = name === "authSecret" ? "AUTH_SECRET" : "ID_HMAC_KEY";
+    const variable = name === "idHmacKey" ? "ID_HMAC_KEY" : "CRON_SECRET";
     throw new Error(`${variable} must be set to a random string of at least 32 characters`);
   }
   return value;

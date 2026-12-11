@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP 1
 -- Users: seller S, bidders A, B, C, admin Z
-insert into auth.users (id) values ('00000000-0000-0000-0000-00000000000a'),('00000000-0000-0000-0000-00000000000b'),('00000000-0000-0000-0000-00000000000c'),('00000000-0000-0000-0000-000000000005'),('00000000-0000-0000-0000-00000000000f');
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-00000000000a','u0a@example.test'),('00000000-0000-0000-0000-00000000000b','u0b@example.test'),('00000000-0000-0000-0000-00000000000c','u0c@example.test'),('00000000-0000-0000-0000-000000000005','u05@example.test'),('00000000-0000-0000-0000-00000000000f','u0f@example.test');
 insert into profiles (id, display_name, verification_status, created_at) values
  ('00000000-0000-0000-0000-00000000000a','Ahmed','approved', now()-interval '10 days'),
  ('00000000-0000-0000-0000-00000000000b','Basma','approved', now()-interval '10 days'),

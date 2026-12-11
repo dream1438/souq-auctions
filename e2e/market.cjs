@@ -3,6 +3,8 @@
 // (npm i -D playwright && npx playwright install chromium).
 //   E2E_BASE_URL       default http://localhost:3000
 //   E2E_DATABASE_URL   default postgres://postgres@127.0.0.1:5432/souq_dev
+//   E2E_CHROMIUM_ARGS  optional, e.g. "--ignore-certificate-errors" to test through a local HTTPS proxy
+//   E2E_CRON_SECRET    the CRON_SECRET of the site under test (default: read from .env.local)
 // Only ever point this at a throwaway local database: it creates accounts and changes rows directly.
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
@@ -110,7 +112,7 @@ async function staffStep(admin, orderId, label) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: (process.env.E2E_CHROMIUM_ARGS ?? "").split(" ").filter(Boolean) });
   try {
     const seller = await signUp(browser, "seller");
     const alice = await signUp(browser, "alice");
@@ -278,7 +280,7 @@ async function staffStep(admin, orderId, label) {
     check("removed listing leaves the search results", !(await anon.textContent("main")).includes(`Headphones ${run}`));
     await alice.page.goto(`${BASE}/en/admin/orders`);
     check("members cannot open admin pages", (await alice.page.textContent("main")).includes("for the Souq Mania team"));
-    const secret = fs.readFileSync(path.join(ROOT, ".env.local"), "utf8").match(/CRON_SECRET=(.*)/)[1].trim();
+    const secret = process.env.E2E_CRON_SECRET ?? fs.readFileSync(path.join(ROOT, ".env.local"), "utf8").match(/CRON_SECRET=(.*)/)[1].trim();
     check("job address refuses callers without the secret", (await anon.request.get(`${BASE}/api/cron/tick`)).status() === 401);
     const tick = await anon.request.get(`${BASE}/api/cron/tick`, { headers: { authorization: `Bearer ${secret}` } });
     check("job address runs with the secret", tick.status() === 200 && "closed" in (await tick.json()));

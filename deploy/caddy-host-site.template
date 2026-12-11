@@ -1,0 +1,16 @@
+
+# --- Souq Mania (added by souqmania deploy/install.sh) ---
+__DOMAIN__, www.__DOMAIN__ {
+	@www host www.__DOMAIN__
+	redir @www https://__DOMAIN__{uri} permanent
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+	request_body {
+		max_size 40MB
+	}
+	reverse_proxy 127.0.0.1:__PORT__ {
+		header_up X-Real-IP {remote_host}
+		flush_interval -1
+	}
+}
+# --- end Souq Mania ---

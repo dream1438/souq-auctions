@@ -1,0 +1,23 @@
+# HTTPS for the site, used when nothing else on the server owns ports 80/443.
+# Caddy gets and renews the Let's Encrypt certificates by itself once the
+# domain (and www.) point at this server.
+
+{$SITE_DOMAIN}, www.{$SITE_DOMAIN} {
+	@www host www.{$SITE_DOMAIN}
+	redir @www https://{$SITE_DOMAIN}{uri} permanent
+
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	request_body {
+		max_size 40MB
+	}
+	reverse_proxy app:3000 {
+		# The app trusts only this header for the visitor's address (sign-in limits).
+		header_up X-Real-IP {remote_host}
+		# Live bid updates (Server-Sent Events) must not be held back.
+		flush_interval -1
+	}
+}
