@@ -3,6 +3,7 @@
 // (npm i -D playwright && npx playwright install chromium).
 //   E2E_BASE_URL       default http://localhost:3000
 //   E2E_DATABASE_URL   default postgres://postgres@127.0.0.1:5432/souq_dev
+//   E2E_CHROMIUM_ARGS  optional, e.g. "--ignore-certificate-errors" to test through a local HTTPS proxy
 // Only ever point this at a throwaway local database: it creates accounts and changes rows directly.
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
@@ -45,7 +46,7 @@ async function signUp(browser, who, nationalId) {
 }
 
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ args: (process.env.E2E_CHROMIUM_ARGS ?? "").split(" ").filter(Boolean) });
   try {
     // Validation on the sign-up form.
     const probe = await (await browser.newContext()).newPage();

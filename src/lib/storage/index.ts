@@ -1,17 +1,18 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { createClient } from "@supabase/supabase-js";
-import { env, storageProviderName } from "../env";
+import { env } from "../env";
 import { AppError } from "../errors";
 
 /**
- * File storage with two interchangeable back ends:
- *   local     files under .data/storage, for development only
- *   supabase  Supabase Storage buckets
- * Buckets: "listing-images" is public. "identity-documents" is private and is
- * only ever served through /api/files after a permission check.
+ * File storage on the server's own disk, under STORAGE_DIR (on the server a
+ * mounted folder that the nightly backup copies). Two folders ("buckets"):
+ *   listing-images       public item photos
+ *   identity-documents   private ID photos
+ * Both are only ever served through /api/files, which checks who is asking
+ * for identity documents. File names are random and checked against
+ * SAFE_PATH, so a request can never reach outside these folders.
  */
 export type Bucket = "listing-images" | "identity-documents";
 
@@ -31,11 +32,7 @@ function sniff(bytes: Buffer): Extension | null {
   return null;
 }
 
-const localRoot = () => path.join(process.cwd(), ".data", "storage");
-
-function supabase() {
-  return createClient(env.supabaseUrl, env.supabaseServiceKey, { auth: { persistSession: false, autoRefreshToken: false } });
-}
+const fileOnDisk = (bucket: Bucket, filePath: string) => path.join(env.storageDir, bucket, filePath);
 
 /** Saves an uploaded image under `<folder>/<random>.<ext>` and returns that path. */
 export async function saveImage(bucket: Bucket, folder: string, file: File): Promise<string> {
@@ -46,21 +43,18 @@ export async function saveImage(bucket: Bucket, folder: string, file: File): Pro
   const filePath = `${folder}/${randomUUID()}.${extension}`;
   if (!isSafePath(filePath)) throw new AppError("bad_image");
 
-  if (storageProviderName() === "supabase") {
-    const { error } = await supabase().storage.from(bucket).upload(filePath, bytes, { contentType: TYPES[extension], upsert: false });
-    if (error) throw new Error(`Upload to ${bucket} failed: ${error.message}`);
-  } else {
-    const target = path.join(localRoot(), bucket, filePath);
-    await mkdir(path.dirname(target), { recursive: true });
-    await writeFile(target, bytes);
-  }
+  const target = fileOnDisk(bucket, filePath);
+  await mkdir(path.dirname(target), { recursive: true, mode: 0o750 });
+  // Write to a temporary name first, so a half-written file is never served or backed up.
+  const temporary = `${target}.${randomUUID()}.part`;
+  await writeFile(temporary, bytes, { flag: "wx", mode: 0o640 });
+  await rename(temporary, target);
   return filePath;
 }
 
 /** Address of a public listing image. */
 export function listingImageUrl(filePath: string | null | undefined): string | null {
   if (!filePath || !isSafePath(filePath)) return null;
-  if (storageProviderName() === "supabase") return `${env.supabaseUrl}/storage/v1/object/public/listing-images/${filePath}`;
   return `/api/files/listing-images/${filePath}`;
 }
 
@@ -68,20 +62,13 @@ export function listingImageUrl(filePath: string | null | undefined): string | n
 export const identityDocumentUrl = (filePath: string | null | undefined) =>
   filePath && isSafePath(filePath) ? `/api/files/identity-documents/${filePath}` : null;
 
-export async function readLocal(bucket: Bucket, filePath: string): Promise<Buffer | null> {
+export async function readStored(bucket: Bucket, filePath: string): Promise<Buffer | null> {
   if (!isSafePath(filePath)) return null;
   try {
-    return await readFile(path.join(localRoot(), bucket, filePath));
+    return await readFile(fileOnDisk(bucket, filePath));
   } catch {
     return null;
   }
-}
-
-/** A short-lived link to a private file in Supabase Storage. */
-export async function signedUrl(bucket: Bucket, filePath: string, seconds = 60): Promise<string | null> {
-  if (!isSafePath(filePath)) return null;
-  const { data, error } = await supabase().storage.from(bucket).createSignedUrl(filePath, seconds);
-  return error ? null : data.signedUrl;
 }
 
 /** Picks the real files out of a form field (browsers send an empty file when nothing is chosen). */

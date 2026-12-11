@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Day-to-day tool for Souq Mania on the server. Run as root from anywhere:
+#
+#   /opt/souqmania/deploy/souq <command>
+#
+#   status                     what is running, last backup, site health
+#   logs [service]             follow the logs (app, db, cron, backup, caddy)
+#   update                     get the latest code from GitHub and restart (database is updated automatically)
+#   make-admin EMAIL [ROLE]    give a staff role: admin (default), moderator, kyc_reviewer, finance, support
+#   reset-password EMAIL       new random password for a member who forgot theirs
+#   disable-account EMAIL      stop an account from signing in
+#   enable-account EMAIL       undo disable-account
+#   backup-now                 make a backup right away
+#   backups                    list the backups on this server
+#   restore BACKUP             put a backup back (asks before replacing anything)
+#   offsite-setup              connect a cloud drive for an off-site copy of every backup
+#   psql                       open the database console (careful: changes are live)
+#   restart                    restart everything
+#   stop / start               stop or start the whole site
+set -euo pipefail
+
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(dirname "$DEPLOY_DIR")"
+cd "$DEPLOY_DIR"
+[ -f .env ] || { echo "deploy/.env is missing. Run deploy/install.sh first."; exit 1; }
+set -a; . ./.env; set +a
+
+dc() { docker compose --env-file .env -f compose.yaml "$@"; }
+owner_url="postgres://postgres:${POSTGRES_PASSWORD}@db:5432/souq"
+tool() { dc run --rm --no-deps -T -e DATABASE_URL="$owner_url" migrate node "$@"; }
+
+cmd="${1:-help}"; shift || true
+case "$cmd" in
+  status)
+    dc ps
+    echo
+    if curl -fsS "http://127.0.0.1:${APP_PORT:-3100}/api/health" >/dev/null; then echo "Site: healthy"; else echo "Site: NOT responding"; fi
+    echo "Address: ${SITE_URL}"
+    echo -n "Last backup: "; cat data/backups/LAST_SUCCESS 2>/dev/null || echo "none yet"
+    df -h "$DEPLOY_DIR" | tail -1 | awk '{print "Disk: " $4 " free of " $2}'
+    ;;
+  logs) dc logs -f --tail=200 "$@" ;;
+  update)
+    git -C "$REPO_DIR" pull --ff-only
+    dc build app backup
+    dc up -d --remove-orphans
+    docker image prune -f >/dev/null
+    echo "Updated. Run '$0 status' to check."
+    ;;
+  make-admin) [ -n "${1:-}" ] || { echo "usage: souq make-admin EMAIL [ROLE]"; exit 1; }; tool scripts/grant-role.mjs "$1" "${2:-admin}" ;;
+  reset-password|disable-account|enable-account)
+    [ -n "${1:-}" ] || { echo "usage: souq $cmd EMAIL"; exit 1; }
+    tool scripts/account.mjs "$cmd" "$1" ;;
+  backup-now) dc exec backup backup.sh now ;;
+  backups) ls -1 data/backups | grep '^20' || echo "No backups yet." ;;
+  restore)
+    name="${1:-}"
+    [ -n "$name" ] && [ -d "data/backups/$name" ] || { echo "usage: souq restore BACKUP   (pick one from: souq backups)"; exit 1; }
+    (cd "data/backups/$name" && sha256sum -c SHA256SUMS) || { echo "The backup files are damaged. Nothing was changed."; exit 1; }
+    echo "This REPLACES the live database and all uploaded files with the backup from $name."
+    echo "A safety backup of the current state is made first."
+    read -r -p "Type RESTORE to continue: " answer
+    [ "$answer" = "RESTORE" ] || { echo "Cancelled."; exit 1; }
+    dc exec backup backup.sh now
+    dc stop app cron
+    dc exec -T db dropdb -U postgres --if-exists souq_restore
+    dc exec -T db createdb -U postgres souq_restore
+    dc exec -T db pg_restore -U postgres -d souq_restore --no-owner --exit-on-error < "data/backups/$name/database.dump"
+    dc exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "select pg_terminate_backend(pid) from pg_stat_activity where datname = 'souq' and pid <> pg_backend_pid();" -c "alter database souq rename to souq_before_restore_$(date +%Y%m%d%H%M%S);" -c "alter database souq_restore rename to souq;"
+    rm -rf data/storage.restoring && mkdir -p data/storage.restoring
+    tar -C data/storage.restoring -xzf "data/backups/$name/files.tar.gz"
+    mv data/storage "data/storage.before-restore-$(date +%Y%m%d%H%M%S)"
+    mv data/storage.restoring/storage data/storage && rmdir data/storage.restoring
+    chown -R 1000:1000 data/storage
+    dc up -d
+    echo "Restored $name. The previous database is kept as souq_before_restore_* and the previous files as data/storage.before-restore-*; delete them once you are happy."
+    ;;
+  offsite-setup)
+    echo "Follow the questions to add a cloud drive (see docs/go-live-vps.md, 'Off-site backups')."
+    dc run --rm --no-deps --entrypoint rclone -e RCLONE_CONFIG=/config/rclone/rclone.conf backup config
+    echo "Now set OFFSITE_REMOTE in $DEPLOY_DIR/.env (for example OFFSITE_REMOTE=offsite:) and run: $0 start"
+    ;;
+  psql) dc exec db psql -U postgres -d souq ;;
+  restart) dc restart ;;
+  stop) dc stop ;;
+  start) dc up -d ;;
+  *) awk 'NR>1 && !/^#/{exit} NR>1{sub(/^# ?/, ""); print}' "$0" ;;
+esac

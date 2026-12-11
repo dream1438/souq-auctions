@@ -1,0 +1,11 @@
+.git
+.next
+node_modules
+.data
+.env*
+!.env.example
+deploy/.env
+deploy/data
+e2e/screenshots
+*.md
+!AGENTS.md

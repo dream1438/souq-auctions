@@ -3,14 +3,13 @@ import { cache } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { asUser } from "../db";
-import { authProviderName } from "../env";
-import { devAuth } from "./dev";
-import { supabaseAuth } from "./supabase";
+import { sessionAuth } from "./session";
 import type { AuthProvider, SessionUser } from "./types";
 
 export type { SessionUser } from "./types";
 
-export const auth = (): AuthProvider => (authProviderName() === "supabase" ? supabaseAuth : devAuth);
+/** Email and password sign-in with sessions kept in our own database (see session.ts). */
+export const auth = (): AuthProvider => sessionAuth;
 
 export type Profile = {
   id: string;

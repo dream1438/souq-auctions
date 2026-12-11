@@ -38,7 +38,9 @@ export default async function ListingPage({ params }: { params: Promise<{ id: st
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
-      {isAuction && live && <AutoRefresh endsAt={listing.ends_at ? new Date(listing.ends_at).toISOString() : null} />}
+      {isAuction && live && (
+        <AutoRefresh endsAt={listing.ends_at ? new Date(listing.ends_at).toISOString() : null} liveUrl={`/api/live/listings/${listing.id}`} />
+      )}
       <div className="grid gap-8 lg:grid-cols-[1fr_380px]">
         <div>
           <div className="flex snap-x snap-mandatory gap-3 overflow-x-auto rounded-md">

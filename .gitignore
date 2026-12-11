@@ -44,3 +44,7 @@ next-env.d.ts
 
 # end-to-end test output
 /e2e/screenshots/
+
+# server deployment: secrets and data live next to deploy/, never in git
+/deploy/.env
+/deploy/data/
